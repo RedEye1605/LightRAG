@@ -1508,6 +1508,22 @@ def exists_func(obj, func_name: str) -> bool:
         return False
 
 
+def sanitize_keywords(keywords: list[str]) -> list[str]:
+    """Filter out empty and whitespace-only entries from a keyword list.
+
+    LLM responses can contain empty strings or whitespace-only items
+    (e.g. ``["", " ", "valid"]``).  These would produce meaningless
+    vector searches when joined with commas, so we strip them early.
+
+    Args:
+        keywords: Raw keyword list returned by keyword extraction.
+
+    Returns:
+        A new list containing only non-empty, non-whitespace keywords.
+    """
+    return [kw for kw in keywords if kw and kw.strip()]
+
+
 async def _cooperative_yield(iteration: int, every: int = 64) -> None:
     """Periodically yield control to the event loop during CPU-heavy async loops.
 

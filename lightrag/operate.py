@@ -41,6 +41,7 @@ from lightrag.utils import (
     make_relation_chunk_key,
     _cooperative_yield,
     performance_timing_log,
+    sanitize_keywords,
 )
 from lightrag.base import (
     BaseGraphStorage,
@@ -3203,7 +3204,7 @@ async def kg_query(
 
         Returns None when no relevant context could be constructed for the query.
     """
-    if not query:
+    if not query or not query.strip():
         return QueryResult(content=PROMPTS["fail_response"])
 
     if query_param.model_func:
@@ -3433,8 +3434,9 @@ async def extract_keywords_only(
         cached_response, _ = cached_result  # Extract content, ignore timestamp
         try:
             keywords_data = json_repair.loads(cached_response)
-            return keywords_data.get("high_level_keywords", []), keywords_data.get(
-                "low_level_keywords", []
+            return (
+                sanitize_keywords(keywords_data.get("high_level_keywords", [])),
+                sanitize_keywords(keywords_data.get("low_level_keywords", [])),
             )
         except (json.JSONDecodeError, KeyError):
             logger.warning(
@@ -3476,8 +3478,8 @@ async def extract_keywords_only(
         logger.error(f"LLM respond: {result}")
         return [], []
 
-    hl_keywords = keywords_data.get("high_level_keywords", [])
-    ll_keywords = keywords_data.get("low_level_keywords", [])
+    hl_keywords = sanitize_keywords(keywords_data.get("high_level_keywords", []))
+    ll_keywords = sanitize_keywords(keywords_data.get("low_level_keywords", []))
 
     # 6. Cache only the processed keywords with cache type
     if hl_keywords or ll_keywords:
@@ -4254,7 +4256,7 @@ async def _build_query_context(
     Returns unified QueryContextResult containing both context and raw_data.
     """
 
-    if not query:
+    if not query or not query.strip():
         logger.warning("Query is empty, skipping context building")
         return None
 
@@ -4979,7 +4981,7 @@ async def naive_query(
         Returns None when no relevant chunks are retrieved.
     """
 
-    if not query:
+    if not query or not query.strip():
         return QueryResult(content=PROMPTS["fail_response"])
 
     if query_param.model_func:

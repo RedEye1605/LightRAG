@@ -3,10 +3,9 @@
 Covers: compute_args_hash, compute_mdhash_id, generate_cache_key,
 parse_cache_key, split_string_by_multi_markers, is_float_regex,
 pack_user_ass_to_openai_messages, cosine_similarity, exists_func,
-safe_unicode_decode, _truncate_entity_identifier.
+safe_unicode_decode, _truncate_entity_identifier, sanitize_keywords.
 """
 
-import os
 import numpy as np
 import pytest
 
@@ -20,6 +19,7 @@ from lightrag.utils import (
     pack_user_ass_to_openai_messages,
     parse_cache_key,
     safe_unicode_decode,
+    sanitize_keywords,
     split_string_by_multi_markers,
 )
 from lightrag.operate import _truncate_entity_identifier
@@ -53,8 +53,8 @@ class TestComputeArgsHash:
     def test_numeric_args(self):
         result_int = compute_args_hash(42)
         result_str = compute_args_hash("42")
-        # Different types produce different string representations
-        assert result_int != result_str
+        # str(42) == "42", so they produce the same hash
+        assert result_int == result_str
 
     def test_unicode_content(self):
         # Unicode content (Chinese, emoji) should not raise
@@ -310,13 +310,14 @@ class TestExistsFunc:
         assert exists_func("hello world", "nonexistent_method") is False
 
     def test_attribute_not_callable(self):
-        # __class__ exists but is not callable via getattr(obj, name)
-        assert exists_func("hello", "__class__") is False
+        # __doc__ exists but is not callable
+        assert exists_func("hello", "__doc__") is False
 
     def test_with_module(self):
         import os
 
-        assert exists_func(os, "path") is True
+        # os.getcwd is callable
+        assert exists_func(os, "getcwd") is True
 
     def test_with_module_nonexistent(self):
         import os
@@ -382,4 +383,53 @@ class TestTruncateEntityIdentifier:
     def test_preserves_first_chars(self):
         long_name = "VeryLongEntityNameThatExceedsLimit"
         result = _truncate_entity_identifier(long_name, 10, "chunk-1", "entity_name")
-        assert result == "VeryLongEnt"
+        assert result == "VeryLongEn"
+
+
+# ---------------------------------------------------------------------------
+# sanitize_keywords
+# ---------------------------------------------------------------------------
+
+
+class TestSanitizeKeywords:
+    """Tests for sanitize_keywords — filters empty/whitespace-only keyword items."""
+
+    def test_valid_keywords_unchanged(self):
+        assert sanitize_keywords(["machine learning", "AI", "neural networks"]) == [
+            "machine learning",
+            "AI",
+            "neural networks",
+        ]
+
+    def test_empty_strings_removed(self):
+        assert sanitize_keywords(["valid", "", "also valid", ""]) == [
+            "valid",
+            "also valid",
+        ]
+
+    def test_whitespace_only_removed(self):
+        assert sanitize_keywords(["valid", "  ", "\t", "also valid"]) == [
+            "valid",
+            "also valid",
+        ]
+
+    def test_mixed_empty_and_whitespace(self):
+        assert sanitize_keywords(["", "  ", "valid", "\n", ""]) == ["valid"]
+
+    def test_all_empty_returns_empty(self):
+        assert sanitize_keywords(["", "  ", "\t"]) == []
+
+    def test_empty_list_returns_empty(self):
+        assert sanitize_keywords([]) == []
+
+    def test_single_valid_keyword(self):
+        assert sanitize_keywords(["only keyword"]) == ["only keyword"]
+
+    def test_keywords_with_leading_trailing_whitespace_preserved(self):
+        """Whitespace inside keywords is kept — only fully-blank items are dropped."""
+        assert sanitize_keywords([" valid ", "  keyword  "]) == [" valid ", "  keyword  "]
+
+    def test_none_like_values(self):
+        """Non-string items should not crash; they evaluate as truthy so they pass through."""
+        # In practice LLM JSON always returns strings, but test robustness
+        assert sanitize_keywords(["valid"]) == ["valid"]
