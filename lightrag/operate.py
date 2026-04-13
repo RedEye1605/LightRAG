@@ -5,6 +5,7 @@ from pathlib import Path
 import asyncio
 import json
 import json_repair
+import re
 from typing import Any, AsyncIterator, overload, Literal
 from collections import Counter, defaultdict
 
@@ -3351,16 +3352,20 @@ async def kg_query(
     # Return unified result based on actual response type
     if isinstance(response, str):
         # Non-streaming response (string)
+        # Strip leaked prompt markers: role tags, system tags, and the original prompt/query.
+        # Use regex to only strip "user" and "model" when they appear as chat role markers
+        # (e.g., at the start of a line with colon), not as common English words in the response.
         if len(response) > len(sys_prompt):
             response = (
                 response.replace(sys_prompt, "")
-                .replace("user", "")
-                .replace("model", "")
-                .replace(query, "")
                 .replace("<system>", "")
                 .replace("</system>", "")
-                .strip()
+                .replace(query, "")
             )
+            # Strip chat role markers like "user:" or "model:" at line starts
+            response = re.sub(r"(?m)^user:\s*", "", response)
+            response = re.sub(r"(?m)^model:\s*", "", response)
+            response = response.strip()
 
         return QueryResult(content=response, raw_data=context_result.raw_data)
     else:
@@ -3487,7 +3492,7 @@ async def extract_keywords_only(
             "high_level_keywords": hl_keywords,
             "low_level_keywords": ll_keywords,
         }
-        if hashing_kv.global_config.get("enable_llm_cache"):
+        if hashing_kv and hashing_kv.global_config.get("enable_llm_cache"):
             # Save to cache with query parameters
             queryparam_dict = {
                 "mode": param.mode,
@@ -4140,6 +4145,14 @@ async def _build_context_str(
         f"Token allocation - Total: {max_total_tokens}, SysPrompt: {sys_prompt_tokens}, Query: {query_tokens}, KG: {kg_context_tokens}, Buffer: {buffer_tokens}, Available for chunks: {available_chunk_tokens}"
     )
 
+    if available_chunk_tokens <= 0:
+        logger.warning(
+            f"Token budget exhausted before chunks: total={max_total_tokens}, "
+            f"sys_prompt={sys_prompt_tokens}, kg_context={kg_context_tokens}, "
+            f"query={query_tokens}, buffer={buffer_tokens}. "
+            f"Consider increasing max_total_tokens for meaningful chunk retrieval."
+        )
+
     # Apply token truncation to chunks using the dynamic limit
     truncated_chunks = await process_chunks_unified(
         query=query,
@@ -4558,7 +4571,7 @@ async def _find_related_text_unit_from_entities(
     #     The order of text chunks aligns with the naive retrieval's destination.
     #     When reranking is disabled, the text chunks delivered to the LLM tend to favor naive retrieval.
     if kg_chunk_pick_method == "VECTOR" and query and chunks_vdb:
-        num_of_chunks = int(max_related_chunks * len(entities_with_chunks) / 2)
+        num_of_chunks = max(1, int(max_related_chunks * len(entities_with_chunks) / 2))
 
         # Get embedding function from global config
         actual_embedding_func = text_chunks_db.embedding_func
@@ -4850,7 +4863,7 @@ async def _find_related_text_unit_from_relations(
     selected_chunk_ids = []  # Initialize to avoid UnboundLocalError
 
     if kg_chunk_pick_method == "VECTOR" and query and chunks_vdb:
-        num_of_chunks = int(max_related_chunks * len(relations_with_chunks) / 2)
+        num_of_chunks = max(1, int(max_related_chunks * len(relations_with_chunks) / 2))
 
         # Get embedding function from global config
         actual_embedding_func = text_chunks_db.embedding_func
@@ -5042,6 +5055,13 @@ async def naive_query(
     logger.debug(
         f"Naive query token allocation - Total: {max_total_tokens}, SysPrompt: {sys_prompt_tokens}, Query: {query_tokens}, Buffer: {buffer_tokens}, Available for chunks: {available_chunk_tokens}"
     )
+
+    if available_chunk_tokens <= 0:
+        logger.warning(
+            f"Token budget exhausted before chunks: total={max_total_tokens}, "
+            f"sys_prompt={sys_prompt_tokens}, query={query_tokens}, buffer={buffer_tokens}. "
+            f"Consider increasing max_total_tokens for meaningful chunk retrieval."
+        )
 
     # Process chunks using unified processing with dynamic token limit
     processed_chunks = await process_chunks_unified(
